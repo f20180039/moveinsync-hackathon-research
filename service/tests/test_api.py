@@ -70,10 +70,12 @@ def test_health_capabilities_name_every_optional_endpoint_served(client):
     # from the derived list and fails here, rather than leaving the console
     # feature-detecting an endpoint that no longer exists.
     # Task 14 adds "outlook" to the same list -- additive, and the six names
-    # the console was written against are unchanged.
+    # the console was written against are unchanged. Task 20 adds
+    # "booking-reliability" on the same terms: additive, and every name a
+    # pre-existing console feature-detects is untouched.
     assert set(client.get("/api/health").json()["capabilities"]) == {
         "ask", "decompose", "safety", "employees", "cost", "dispatch-log",
-        "outlook"}
+        "outlook", "booking-reliability"}
 
 
 def test_health_capabilities_are_all_really_routed(client):
@@ -88,6 +90,7 @@ def test_health_capabilities_are_all_really_routed(client):
         "cost": client.get("/api/cost"),
         "dispatch-log": client.get("/api/dispatch/log"),
         "outlook": client.get("/api/outlook"),
+        "booking-reliability": client.get("/api/employees/reliability"),
     }
     for name in caps:
         assert probes[name].status_code != 405

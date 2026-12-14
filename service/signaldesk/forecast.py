@@ -354,32 +354,68 @@ _WITHHELD_ACTION = ("No projection for {slice_label} on {weekday} {date}: only "
                     "rather than plan against a number from one day.")
 
 
+def projected_planned_seats(con, slc: Slice, basis: tuple[Basis, ...]) -> float | None:
+    """The PLANNED HEADCOUNT for the target day, projected the SAME WAY the
+    rate is: the recency-weighted mean of registry.planned_seats over the very
+    same basis days, with the very same WEIGHTS.
+
+    One method for both halves of a seat sentence, so "12% of 1,400 seats" can
+    never turn out to be a rate from one window and a headcount from another.
+
+    None -- never 0 -- when no basis day carries a readable headcount: a slice
+    whose planned seats cannot be read has no seat answer, and reporting zero
+    seats to release would be a fabricated instruction. A basis day that was
+    SCREENED OUT of the rate (an anomalous or declared-holiday day) is screened
+    out of the headcount too, for the same reason and by the same flag.
+
+    Task 21 lifted this out of _seat_action below so the seat-release plan and
+    the outlook action share one implementation rather than two that agree
+    today.
+    """
+    values, weights = [], []
+    for b in basis:
+        if b.value is None or b.excluded:
+            continue
+        seats = registry.planned_seats(con, slc, Window(b.start_ms, b.end_ms))
+        if seats > 0:
+            values.append(float(seats))
+            weights.append(float(b.weight))
+    if not values:
+        return None
+    return weighted_mean(values, weights)
+
+
+def seats_at_risk(planned_seats: float | None, rate_pct: float | None) -> int | None:
+    """How many of `planned_seats` a `rate_pct` no-show rate accounts for.
+
+    The ONE place the rate-to-seats conversion is written. A negative rate
+    (possible only at the low edge of a widened interval, where projected - sd
+    can go below zero) clamps to 0: fewer than no seats is not a quantity, and
+    a negative release instruction is worse than none.
+    """
+    if planned_seats is None or rate_pct is None:
+        return None
+    return round(planned_seats * max(rate_pct, 0.0) / 100.0)
+
+
 def _seat_action(con, slc: Slice, projected: float, basis: tuple[Basis, ...],
                  slice_label: str, weekday: str, date: str,
                  ready: bool = False) -> str:
     """no_show_rate's action names how many SEATS to release, not just a rate:
     planned headcount is the number a facilities head can actually act on.
 
-    The seat count is projected the SAME WAY the rate is -- the recency-weighted
-    mean of registry.planned_seats over the very same four basis days -- so the
-    two halves of the sentence come from one method, not two.
+    Both halves come from projected_planned_seats / seats_at_risk above, which
+    trigger/seat_release_FacilitiesHead also calls -- one method, so the
+    sentence and the plan cannot disagree.
     """
-    seat_values, seat_weights = [], []
-    for b in basis:
-        if b.value is None:
-            continue
-        seats = registry.planned_seats(con, slc, Window(b.start_ms, b.end_ms))
-        if seats > 0:
-            seat_values.append(float(seats))
-            seat_weights.append(float(b.weight))
-    if not seat_values:
+    planned = projected_planned_seats(con, slc, basis)
+    if planned is None:
         return (f"Share the no-show list for {slice_label} before {weekday} {date}: "
                 f"the same-weekday baseline puts no-shows near {projected:.1f}%, but "
                 f"planned headcount for those days could not be read.")
-    planned = weighted_mean(seat_values, seat_weights)
-    seats_at_risk = round(planned * projected / 100.0)
+    at_risk = seats_at_risk(planned, projected)
     verb = "Hold the plan but budget for" if ready else "Release"
-    return (f"{verb} about {seats_at_risk} of the ~{round(planned)} planned seats "
+    return (f"{verb} about {at_risk} of the ~{round(planned)} planned seats "
             f"for {slice_label} on {weekday} {date}, or confirm the riders: the "
             f"four-week same-weekday baseline puts no-shows near {projected:.1f}% "
             f"of planned headcount.")
@@ -706,20 +742,42 @@ def outlook(con, target_start_ms: int, metric_ids=None) -> list[Projection]:
     return sorted(out, key=_rank_key)
 
 
-def shift_outlook(con, target_start_ms: int, metric_id: str = "no_show_rate",
+def slice_outlook(con, target_start_ms: int, metric_id: str = "no_show_rate",
+                  dim: Dimension = Dimension.SHIFT,
                   reference_window: Window | None = None) -> list[Projection]:
-    """The shift readiness list: one projection per shift band.
+    """One projection per value of `dim`, worst readiness first.
 
-    The shift bands come from `registry.distinct_values` over the week before
-    the target date -- the bands the data actually carries, never a hardcoded
-    list.
+    Task 21 generalised shift_outlook (below, now a thin wrapper) to any
+    dimension the registry already supports, because the no-show plan is asked
+    for BY SITE as well as by shift band and a second projection path for the
+    second dimension would be two baselines that agree today.
+
+    The values come from `registry.distinct_values` over the week before the
+    target date -- the values the data actually carries, never a hardcoded
+    list. `dim` is a Dimension enum member; the metric decides whether it is a
+    dimension worth slicing by (Metric.dims), and a caller asking for one the
+    metric does not declare gets the honest empty list rather than a
+    mislabelled finding.
     """
     metric = registry.by_id(metric_id)
+    if dim is Dimension.NONE:
+        return [project(con, metric, Slice.all(), target_start_ms)]
+    if dim not in metric.dims:
+        return []
     window = reference_window or Window(target_start_ms - 7 * DAY_MS, target_start_ms)
-    bands = registry.distinct_values(con, Dimension.SHIFT, window)
-    out = [project(con, metric, Slice(Dimension.SHIFT, band), target_start_ms)
-           for band in bands]
+    values = registry.distinct_values(con, dim, window)
+    out = [project(con, metric, Slice(dim, v), target_start_ms) for v in values]
     return sorted(out, key=_rank_key)
+
+
+def shift_outlook(con, target_start_ms: int, metric_id: str = "no_show_rate",
+                  reference_window: Window | None = None) -> list[Projection]:
+    """The shift readiness list: one projection per shift band. The original
+    entry point, kept because /api/outlook/shifts and api.py's own
+    default-target probe both call it by name -- it is now slice_outlook at
+    Dimension.SHIFT, not a second implementation."""
+    return slice_outlook(con, target_start_ms, metric_id, Dimension.SHIFT,
+                         reference_window)
 
 
 # ---------------------------------------------------------------------------

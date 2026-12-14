@@ -7,7 +7,7 @@ describe('TierBadge', () => {
     render(<TierBadge tier="BREACH" />)
 
     // The tier word must be present as real text content, independent of
-    // whatever colour the stripe carries -- a screen reader or a washed-out
+    // whatever colour the chip carries -- a screen reader or a washed-out
     // projector must still be able to tell BREACH from PASS. Rendered in
     // Title Case ("Breach"), per the UI-friendly-label rule -- the raw
     // enum value never reaches the screen.

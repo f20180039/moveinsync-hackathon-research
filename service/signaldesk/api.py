@@ -809,19 +809,32 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.get("/api/outlook/shifts")
     def get_outlook_shifts(runId: str = "latest", metric: str = "no_show_rate",
-                           date: str | None = None):
-        """One projection per shift band, worst readiness first. no_show_rate by
-        default because its action names how many SEATS to release -- planned
-        headcount is the number a facilities head can actually act on."""
+                           date: str | None = None, dim: str = "SHIFT"):
+        """One projection per value of `dim`, worst readiness first.
+        no_show_rate by default because its action names how many SEATS to
+        release -- planned headcount is the number a facilities head can
+        actually act on.
+
+        Task 21 added `dim`: the no-show plan is asked for BY SITE as well as
+        by shift band, and forecast.slice_outlook serves both from the one
+        seasonal baseline rather than a second projection path. `dim=SHIFT`
+        (the default) is the original behaviour exactly, so the response shape
+        and the `shifts` key are unchanged for every existing caller.
+        """
         run, target, auto_selected = _outlook_target(runId, date)
         try:
             registry.by_id(metric)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"error": str(exc)})
-        projections = forecast.shift_outlook(state.con, target, metric)
+        try:
+            dimension = Dimension.parse(dim)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"error": str(exc)})
+        projections = forecast.slice_outlook(state.con, target, metric, dimension)
         return {
             "runId": run.run_id,
             "metric": metric,
+            "dim": dimension.name,
             "method": forecast.METHOD,
             "basisWeeks": forecast.BASIS_WEEKS,
             "weights": list(forecast.WEIGHTS),

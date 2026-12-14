@@ -2,8 +2,10 @@ import { label } from '../api/labels.ts'
 import type { Tier } from '../api/types.ts'
 
 // Breach and Concern are the only saturated tiers on screen (a strong
-// fill, white/dark text) -- Watch and Pass are deliberately desaturated
-// (an outline badge, a thin stripe), so the eye lands on red/amber first.
+// fill, white/dark text) -- Watch and Pass are pale tonal chips, each a
+// wash of its own hue, so the eye lands on red/amber first. Which side a
+// tier is on is the only thing this file decides; the colours themselves
+// live in :root (--tier-*), never here.
 const STRONG_TIERS = new Set<Tier>(['BREACH', 'CONCERN'])
 
 // One glyph per tier -- filled for the two that need attention (a warning
@@ -24,8 +26,8 @@ function TierIcon({ tier }: { tier: Tier }) {
       return (
         <svg className="tier-badge__icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <circle cx="8" cy="8" r="7" fill="currentColor" />
-          <rect x="7.25" y="4" width="1.5" height="5" fill="var(--bg)" />
-          <rect x="7.25" y="10.5" width="1.5" height="1.5" fill="var(--bg)" />
+          <rect x="7.25" y="4" width="1.5" height="5" fill="var(--tier-concern-icon-cutout)" />
+          <rect x="7.25" y="10.5" width="1.5" height="1.5" fill="var(--tier-concern-icon-cutout)" />
         </svg>
       )
     case 'WATCH':
@@ -66,7 +68,6 @@ export function TierBadge({ tier }: { tier: Tier }) {
 
   return (
     <span className={classes}>
-      <span aria-hidden="true" className="tier-badge__stripe" />
       <TierIcon tier={tier} />
       <strong className="tier-badge__word">{label('tier', tier)}</strong>
     </span>
